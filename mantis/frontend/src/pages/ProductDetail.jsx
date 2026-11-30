@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import api from '../api/axios';
+import api, { documentUrl } from '../api/axios';
 import ChatWindow from '../components/ChatWindow';
 
 const FILE_TYPE_ICONS = {
@@ -12,28 +12,33 @@ const FILE_TYPE_ICONS = {
 
 export default function ProductDetail() {
   const { id } = useParams();
+  return <ProductSupport key={id} id={id} />;
+}
+
+function ProductSupport({ id }) {
   const [product, setProduct] = useState(null);
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchData = async () => {
-      setLoading(true);
       try {
         const [prodRes, docsRes] = await Promise.all([
-          api.get(`/products/${id}`),
-          api.get(`/products/${id}/documents`),
+          api.get(`/products/${id}`, { signal: controller.signal }),
+          api.get(`/products/${id}/documents`, { signal: controller.signal }),
         ]);
         setProduct(prodRes.data);
         setDocuments(docsRes.data);
-      } catch (err) {
-        setError('Product not found or server unavailable.');
+      } catch {
+        if (!controller.signal.aborted) setError('Product not found or server unavailable.');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     fetchData();
+    return () => controller.abort();
   }, [id]);
 
   if (loading) {
@@ -126,7 +131,7 @@ export default function ProductDetail() {
 
       {/* Content */}
       <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '2.5rem 1.5rem' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem', alignItems: 'start' }}>
+        <div className="grid items-start gap-8 lg:grid-cols-2">
           {/* Left: Info + Docs */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             {/* Description */}
@@ -164,9 +169,7 @@ export default function ProductDetail() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                   {documents.map(doc => {
                     const typeInfo = FILE_TYPE_ICONS[doc.file_type] || FILE_TYPE_ICONS.link;
-                    const href = doc.external_url
-                      ? doc.external_url
-                      : `http://localhost:8000/${doc.file_path}`;
+                    const href = documentUrl(doc);
                     return (
                       <a
                         key={doc.id}
@@ -218,17 +221,17 @@ export default function ProductDetail() {
           </div>
 
           {/* Right: Chat */}
-          <div style={{ position: 'sticky', top: '80px' }}>
+          <div className="min-w-0 lg:sticky lg:top-20">
             <div style={{ marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <div style={{
                 width: '8px', height: '8px', borderRadius: '50%',
                 background: '#34d399', boxShadow: '0 0 8px #34d399',
               }} />
               <span style={{ color: '#94a3b8', fontSize: '0.8rem', fontWeight: 500 }}>
-                AI Technician — powered by Gemini
+                Product Support
               </span>
             </div>
-            <ChatWindow productId={parseInt(id)} />
+            <ChatWindow key={id} productId={Number(id)} />
           </div>
         </div>
       </div>

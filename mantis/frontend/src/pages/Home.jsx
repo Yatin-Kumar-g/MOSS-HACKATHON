@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 import ProductCard from '../components/ProductCard';
 
@@ -8,35 +7,40 @@ export default function Home() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const navigate = useNavigate();
 
-  const fetchProducts = async (query = '') => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = query ? { search: query } : {};
-      const res = await api.get('/products/', { params });
-      setProducts(res.data);
-    } catch (err) {
-      setError('Failed to load products. Make sure the backend is running.');
-    } finally {
-      setLoading(false);
+  const [query, setQuery] = useState('');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get('/products/', { params: { search: query }, signal: controller.signal })
+      .then(({ data }) => setProducts(data))
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Could not load the product catalog. Try searching again.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [query, attempt]);
+
+  const handleSearch = (event) => {
+    event.preventDefault();
+    const nextQuery = search.trim();
+    if (nextQuery !== query || error) {
+      setLoading(true);
+      setError('');
+      setQuery(nextQuery);
+      if (nextQuery === query) setAttempt(current => current + 1);
     }
   };
 
-  useEffect(() => {
-    fetchProducts();
-  }, []);
-
-  const handleSearch = (e) => {
-    e.preventDefault();
-    fetchProducts(search);
-  };
-
-  const handleSearchChange = (e) => {
-    const val = e.target.value;
-    setSearch(val);
-    if (val === '') fetchProducts('');
+  const handleSearchChange = (event) => {
+    const value = event.target.value;
+    setSearch(value);
+    if (!value && query) {
+      setLoading(true);
+      setError('');
+      setQuery('');
+    }
   };
 
   return (
@@ -89,12 +93,12 @@ export default function Home() {
             maxWidth: '520px', margin: '0 auto 2.5rem',
             lineHeight: 1.7,
           }}>
-            Chat with an expert AI technician that diagnoses your issue step by step — powered by your product's own manuals.
+            Find your product, follow a troubleshooting guide, or search the manuals shared by its brand.
           </p>
 
           {/* Search Bar */}
           <form onSubmit={handleSearch} style={{ display: 'flex', gap: '0.75rem', maxWidth: '560px', margin: '0 auto' }}>
-            <div style={{ flex: 1, position: 'relative' }}>
+            <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
               <svg style={{
                 position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)',
                 width: '18px', height: '18px', color: '#64748b',
@@ -155,7 +159,7 @@ export default function Home() {
       <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '3rem 1.5rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2rem' }}>
           <h2 style={{ color: '#e2e8f0', fontSize: '1.4rem', fontWeight: 700 }}>
-            {search ? `Results for "${search}"` : 'All Products'}
+            {query ? `Results for "${query}"` : 'All Products'}
           </h2>
           {!loading && (
             <span style={{
@@ -198,7 +202,7 @@ export default function Home() {
             <div style={{ fontSize: '4rem', marginBottom: '1.5rem', opacity: 0.5 }}>🔍</div>
             <p style={{ fontSize: '1.1rem', fontWeight: 600, color: '#94a3b8', marginBottom: '0.5rem' }}>No products found</p>
             <p style={{ fontSize: '0.9rem' }}>
-              {search ? 'Try a different search term.' : 'No products have been added yet.'}
+              {query ? 'Try a different search term.' : 'No products have been added yet.'}
             </p>
           </div>
         )}
@@ -206,7 +210,7 @@ export default function Home() {
         {!loading && !error && products.length > 0 && (
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))',
             gap: '1.5rem',
           }}>
             {products.map(product => (

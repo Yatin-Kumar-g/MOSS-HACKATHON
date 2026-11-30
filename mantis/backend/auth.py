@@ -1,4 +1,5 @@
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -14,7 +15,7 @@ import models
 
 load_dotenv()
 
-SECRET_KEY = os.getenv("SECRET_KEY", "mantis_super_secret_jwt_key_change_this_in_production")
+SECRET_KEY = os.getenv("SECRET_KEY") or secrets.token_urlsafe(48)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 7
 
@@ -31,7 +32,10 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 def get_password_hash(password: str) -> str:
     """Hash a plain-text password."""
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    encoded = password.encode("utf-8")
+    if len(password) < 8 or len(encoded) > 72:
+        raise HTTPException(422, "Use at least 8 characters and at most 72 UTF-8 bytes for your password.")
+    return bcrypt.hashpw(encoded, bcrypt.gensalt()).decode("utf-8")
 
 
 def create_access_token(data: dict) -> str:
@@ -134,3 +138,14 @@ def get_optional_user(
 
     user = db.query(models.User).filter(models.User.id == user_id).first()
     return user
+
+
+def read_session_token(token: str | None, session: models.ChatSession) -> bool:
+    if not token:
+        return False
+    try:
+        claims = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options={"require_exp": True})
+    except JWTError:
+        return False
+    return (claims.get("guest_chat_session_id") == session.id
+            and claims.get("guest_chat_created_at") == session.created_at.isoformat())

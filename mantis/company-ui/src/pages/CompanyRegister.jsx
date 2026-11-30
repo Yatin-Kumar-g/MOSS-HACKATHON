@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import api from '../api/axios';
+import api, { errorMessage } from '../api/axios';
 
 export default function CompanyRegister() {
   const [form, setForm] = useState({ name: '', email: '', password: '' });
@@ -21,7 +21,7 @@ export default function CompanyRegister() {
       localStorage.setItem('company_info', JSON.stringify(res.data.company));
       navigate('/');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Registration failed. Please try again.');
+      setError(errorMessage(err, 'Registration failed. Please try again.'));
     } finally {
       setLoading(false);
     }

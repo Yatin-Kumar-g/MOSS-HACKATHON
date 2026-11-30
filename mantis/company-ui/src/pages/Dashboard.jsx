@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Navbar from '../components/Navbar';
-import api from '../api/axios';
+import api, { errorMessage } from '../api/axios';
 
 const PLACEHOLDER_IMAGES = [
   'https://images.unsplash.com/photo-1518770660439-4636190af475?w=400&q=80',
@@ -47,19 +47,19 @@ export default function Dashboard() {
       await api.delete(`/products/${productId}`);
       setProducts(prev => prev.filter(p => p.id !== productId));
     } catch (err) {
-      alert(err.response?.data?.detail || 'Failed to delete product.');
+      alert(errorMessage(err, 'Failed to delete product.'));
     }
   };
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', background: '#0a0a14' }}>
+    <div className="portal-layout" style={{ display: 'flex', minHeight: '100vh', background: '#0a0a14' }}>
       <Sidebar />
-      <div style={{ flex: 1, marginLeft: '260px', display: 'flex', flexDirection: 'column' }}>
+      <div className="portal-content" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <Navbar />
         <main style={{ flex: 1, padding: '2rem', overflow: 'auto' }}>
 
           {/* Stats Row */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginBottom: '2rem' }}>
+          <div className="mb-8 grid gap-4 sm:grid-cols-3">
             {[
               { label: 'Total Products', value: products.length, color: '#a78bfa', icon: '📦' },
               { label: 'Company', value: companyInfo.name || '—', color: '#67e8f9', icon: '🏢' },
@@ -166,13 +166,14 @@ export default function Dashboard() {
           {!loading && !error && products.length > 0 && (
             <div style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))',
               gap: '1.25rem',
             }}>
               {products.map(product => (
                 <ProductDashCard
                   key={product.id}
                   product={product}
+                  onEdit={() => navigate(`/edit-product/${product.id}`)}
                   onUpload={() => navigate(`/upload/${product.id}`)}
                   onDelete={() => handleDeleteProduct(product.id, product.name)}
                 />
@@ -185,7 +186,7 @@ export default function Dashboard() {
   );
 }
 
-function ProductDashCard({ product, onUpload, onDelete }) {
+function ProductDashCard({ product, onEdit, onUpload, onDelete }) {
   const [hovered, setHovered] = useState(false);
   const [imgError, setImgError] = useState(false);
   const imgSrc = (!imgError && product.image_url)
@@ -240,7 +241,7 @@ function ProductDashCard({ product, onUpload, onDelete }) {
           </p>
         )}
 
-        <div style={{ display: 'flex', gap: '0.4rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
           <button
             id={`upload-btn-${product.id}`}
             onClick={onUpload}
@@ -256,11 +257,17 @@ function ProductDashCard({ product, onUpload, onDelete }) {
             onMouseEnter={e => e.currentTarget.style.opacity = '0.85'}
             onMouseLeave={e => e.currentTarget.style.opacity = '1'}
           >
-            📁 Upload
+            Materials & diagnostics
+          </button>
+          <button
+            type="button" onClick={onEdit}
+            className="rounded-lg border border-white/10 px-3 text-sm text-slate-300"
+          >
+            Edit
           </button>
           <a
             id={`view-product-${product.id}`}
-            href={`http://localhost:5173/product/${product.id}`}
+            href={new URL(`/product/${product.id}`, import.meta.env.VITE_CUSTOMER_URL || 'http://localhost:5173').href}
             target="_blank"
             rel="noopener noreferrer"
             style={{

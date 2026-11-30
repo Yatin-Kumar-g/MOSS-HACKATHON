@@ -21,17 +21,20 @@ const MantisLogo = () => (
   </svg>
 );
 
+function storedUser() {
+  try {
+    return JSON.parse(localStorage.getItem('user_info') || 'null');
+  } catch {
+    return null;
+  }
+}
+
 export default function Navbar() {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(storedUser);
   const navigate = useNavigate();
 
   useEffect(() => {
-    const info = localStorage.getItem('user_info');
-    if (info) setUser(JSON.parse(info));
-    const handleStorage = () => {
-      const info = localStorage.getItem('user_info');
-      setUser(info ? JSON.parse(info) : null);
-    };
+    const handleStorage = () => setUser(storedUser());
     window.addEventListener('storage', handleStorage);
     window.addEventListener('auth-change', handleStorage);
     return () => {
