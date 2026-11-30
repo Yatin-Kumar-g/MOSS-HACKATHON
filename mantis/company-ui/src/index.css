@@ -41,3 +41,33 @@ body {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+.portal-sidebar {
+  position: fixed;
+  width: 260px;
+  overflow-y: auto;
+}
+
+.portal-content {
+  margin-left: 260px;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .portal-layout {
+    flex-direction: column;
+  }
+
+  .portal-sidebar {
+    position: static;
+    width: 100%;
+  }
+
+  .portal-content {
+    margin-left: 0;
+  }
+
+  .portal-badge {
+    display: none;
+  }
+}

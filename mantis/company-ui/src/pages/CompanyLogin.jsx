@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import api from '../api/axios';
+import api, { errorMessage } from '../api/axios';
 
 export default function CompanyLogin() {
   const [form, setForm] = useState({ email: '', password: '' });
@@ -20,7 +20,7 @@ export default function CompanyLogin() {
       localStorage.setItem('company_info', JSON.stringify(res.data.company));
       navigate('/');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Login failed. Check your credentials.');
+      setError(errorMessage(err, 'Login failed. Check your credentials.'));
     } finally {
       setLoading(false);
     }
@@ -144,7 +144,7 @@ export default function CompanyLogin() {
         </form>
 
         <div style={{ textAlign: 'center', marginTop: '1.75rem', paddingTop: '1.5rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-          <span style={{ color: '#64748b', fontSize: '0.875rem' }}>Don't have a company account? </span>
+          <span style={{ color: '#64748b', fontSize: '0.875rem' }}>Don&rsquo;t have a company account? </span>
           <Link to="/register" style={{ color: '#a78bfa', fontWeight: 600, textDecoration: 'none', fontSize: '0.875rem' }}>
             Register
           </Link>

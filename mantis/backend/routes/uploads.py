@@ -1,218 +1,164 @@
-import os
 from pathlib import Path
-from typing import List, Optional
+from uuid import uuid4
 
-import aiofiles
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from database import get_db
 from auth import get_current_company
+from database import get_db
 import models
-from rag.vectorstore import parse_and_store
+from rag.parser import validate_pdf
+from routes.products import owned_product, require_product
+from storage import MEDIA_TYPES, UPLOADS_DIR, external_link, remove_upload, uploaded_path
 
-router = APIRouter(tags=["Uploads"])
+router = APIRouter(tags=["Support materials"])
+MAX_FILE_SIZE = 25 * 1024 * 1024
+MAX_BATCH_SIZE = 50 * 1024 * 1024
 
-# Directory where uploaded files are stored (relative to this file's location)
-BACKEND_DIR = Path(__file__).resolve().parent.parent
-UPLOADS_DIR = BACKEND_DIR / "uploads"
-
-
-# ---------------------------------------------------------------------------
-# Pydantic schemas
-# ---------------------------------------------------------------------------
 
 class DocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     product_id: int
     file_name: str
-    file_path: Optional[str] = None
+    file_path: str | None
     file_type: str
-    external_url: Optional[str] = None
-
-    class Config:
-        from_attributes = True
+    external_url: str | None
 
 
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
+class DocumentUpdate(BaseModel):
+    file_name: str | None = Field(None, min_length=1, max_length=500)
+    external_url: str | None = None
+    file_type: str | None = None
 
-@router.post("/products/{product_id}/upload", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
-async def upload_document(
+
+@router.post("/products/{product_id}/upload", response_model=DocumentOut | list[DocumentOut], status_code=201)
+def upload_document(
     product_id: int,
-    files: Optional[List[UploadFile]] = File(None),
-    link_urls: Optional[List[str]] = Form(None),
-    link_types: Optional[List[str]] = Form(None),
-    link_texts: Optional[List[str]] = Form(None),
+    files: list[UploadFile] | None = File(None),
+    link_urls: list[str] | None = Form(None),
+    link_types: list[str] | None = Form(None),
+    link_texts: list[str] | None = Form(None),
     db: Session = Depends(get_db),
-    current_company: models.Company = Depends(get_current_company),
+    company: models.Company = Depends(get_current_company),
 ):
-    """
-    Upload a file (PDF / image / video) or register an external link for a product.
-    The authenticated company must own the product.
-    """
-    # Verify ownership
-    product = db.query(models.Product).filter(models.Product.id == product_id).first()
-    if not product:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
-    if product.company_id != current_company.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not own this product.",
-        )
+    owned_product(product_id, db, company)
+    count = len(files or []) + len(link_urls or [])
+    if not 1 <= count <= 10:
+        raise HTTPException(422, "Provide between 1 and 10 files or links per upload.")
 
-    created_documents = []
+    documents = []
+    for index, url in enumerate(link_urls or []):
+        url = external_link(url)
+        label = link_texts[index].strip() if link_texts and index < len(link_texts) else ""
+        kind = link_types[index] if link_types and index < len(link_types) else "link"
+        documents.append(models.Document(
+            product_id=product_id, file_name=(label or url)[:500],
+            file_type="video" if kind == "video" else "link", external_url=url,
+        ))
 
-    # -- Link uploads (support multiple links) --
-    if link_urls:
-        allowed_link_types = {"link", "video"}
-        for idx, url in enumerate(link_urls):
-            lt = None
-            try:
-                lt = link_types[idx]
-            except Exception:
-                lt = "link"
-            file_type = lt if lt in allowed_link_types else "link"
-
-                # Check for optional custom text label (fallback to URL if missing)
-                file_name = url
-                try:
-                    if link_texts and idx < len(link_texts) and link_texts[idx]:
-                        file_name = link_texts[idx][:50]
-                except Exception:
-                    pass
-
-            document = models.Document(
-                product_id=product_id,
-                    file_name=file_name,
-                file_type=file_type,
-                external_url=url,
-            )
-            db.add(document)
-            db.commit()
-            db.refresh(document)
-            created_documents.append(document)
-
-    # -- File uploads (support multiple files) --
-    if files:
-        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-        for file in files:
-            if file is None:
-                continue
-            filename = file.filename or "upload"
-            ext = Path(filename).suffix.lower()
-            content_type = file.content_type or ""
-
-            if ext == ".pdf" or "pdf" in content_type:
-                file_type = "pdf"
-            elif ext in {".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg"} or "image" in content_type:
-                file_type = "image"
-            elif ext in {".mp4", ".mov", ".avi", ".mkv", ".webm"} or "video" in content_type:
-                file_type = "video"
-            else:
-                file_type = "pdf"
-
-            safe_filename = f"{product_id}_{filename}"
-            dest_path = UPLOADS_DIR / safe_filename
-
-            async with aiofiles.open(dest_path, "wb") as out_file:
-                while chunk := await file.read(1024 * 1024):  # 1 MB chunks
-                    await out_file.write(chunk)
-
-            relative_path = f"uploads/{safe_filename}"
-
-            document = models.Document(
-                product_id=product_id,
-                file_name=filename,
-                file_path=relative_path,
-                file_type=file_type,
-            )
-            db.add(document)
-            db.commit()
-            db.refresh(document)
-            created_documents.append(document)
-
-            # Trigger RAG parsing for PDFs
-            if file_type == "pdf":
-                try:
-                    parse_and_store(str(dest_path), product_id)
-                except Exception as exc:
-                    print(f"[WARN] RAG parsing failed for {dest_path}: {exc}")
-
-    if not created_documents:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Provide at least one file or link_url.",
-        )
-
-    # If a single document was created, return it, else return the list
-    if len(created_documents) == 1:
-        return created_documents[0]
-    return created_documents
-
-
-
-@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_document(document_id: int, db: Session = Depends(get_db), current_company: models.Company = Depends(get_current_company)):
-    """Delete a document (file or link). Company must own the product."""
-    document = db.query(models.Document).filter(models.Document.id == document_id).first()
-    if not document:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-
-    product = db.query(models.Product).filter(models.Product.id == document.product_id).first()
-    if not product or product.company_id != current_company.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have permission to delete this document.")
-
-    # Remove file from disk if present
+    paths = []
+    total_size = 0
     try:
-        if document.file_path:
-            disk_path = BACKEND_DIR / document.file_path.split("/", 1)[-1]
-            if disk_path.exists():
-                disk_path.unlink()
-    except Exception as exc:
-        print(f"[WARN] Failed to delete file from disk: {exc}")
+        for file in files or []:
+            name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+            extension = Path(name).suffix.lower()
+            if extension not in MEDIA_TYPES:
+                raise HTTPException(415, "Upload a PDF, JPG, PNG, GIF, WebP, MP4, MOV or WebM file.")
+            if file.size is not None and not 0 < file.size <= MAX_FILE_SIZE:
+                raise HTTPException(413, "Each file must be between 1 byte and 25 MB.")
+            disk_path = UPLOADS_DIR / f"{uuid4().hex}{extension}"
+            relative_path = f"uploads/{disk_path.name}"
+            paths.append(relative_path)
+            size = 0
+            with disk_path.open("xb") as output:
+                while chunk := file.file.read(1024 * 1024):
+                    size += len(chunk)
+                    total_size += len(chunk)
+                    if size > MAX_FILE_SIZE or total_size > MAX_BATCH_SIZE:
+                        raise HTTPException(413, "Uploads are limited to 25 MB per file and 50 MB per batch.")
+                    output.write(chunk)
+            if not size:
+                raise HTTPException(422, "Empty files cannot be uploaded.")
+            if extension == ".pdf":
+                try:
+                    validate_pdf(disk_path)
+                except (RuntimeError, ValueError) as exc:
+                    raise HTTPException(422, "Upload a readable PDF without password protection.") from exc
+            documents.append(models.Document(
+                product_id=product_id, file_name=name[:500], file_path=relative_path,
+                file_type=MEDIA_TYPES[extension][0],
+            ))
+        db.add_all(documents)
+        db.commit()
+    except Exception:
+        db.rollback()
+        for path in paths:
+            remove_upload(path)
+        raise
 
-    db.delete(document)
-    db.commit()
-    return None
+    return documents[0] if len(documents) == 1 else documents
 
 
-@router.put("/documents/{document_id}", response_model=DocumentOut)
-def update_document(document_id: int, payload: DocumentOut, db: Session = Depends(get_db), current_company: models.Company = Depends(get_current_company)):
-    """Update document metadata (file_name, external_url, file_type)."""
-    document = db.query(models.Document).filter(models.Document.id == document_id).first()
+def owned_document(document_id: int, db: Session, company: models.Company) -> models.Document:
+    document = db.get(models.Document, document_id)
     if not document:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-
-    product = db.query(models.Product).filter(models.Product.id == document.product_id).first()
-    if not product or product.company_id != current_company.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have permission to update this document.")
-
-    # Update allowed fields
-    if payload.file_name is not None:
-        document.file_name = payload.file_name
-    if payload.external_url is not None:
-        document.external_url = payload.external_url
-    if payload.file_type is not None:
-        document.file_type = payload.file_type
-
-    db.commit()
-    db.refresh(document)
+        raise HTTPException(404, "Document not found.")
+    owned_product(document.product_id, db, company)
     return document
 
 
-@router.get("/products/{product_id}/documents", response_model=List[DocumentOut])
-def list_documents(product_id: int, db: Session = Depends(get_db)):
-    """List all documents associated with a product. Public endpoint."""
-    product = db.query(models.Product).filter(models.Product.id == product_id).first()
-    if not product:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
+@router.delete("/documents/{document_id}", status_code=204)
+def delete_document(document_id: int, db: Session = Depends(get_db), company: models.Company = Depends(get_current_company)):
+    document = owned_document(document_id, db, company)
+    path = document.file_path
+    db.delete(document)
+    db.commit()
+    remove_upload(path)
 
-    documents = (
-        db.query(models.Document)
-        .filter(models.Document.product_id == product_id)
-        .all()
+
+@router.put("/documents/{document_id}", response_model=DocumentOut)
+def update_document(
+    document_id: int, payload: DocumentUpdate, db: Session = Depends(get_db),
+    company: models.Company = Depends(get_current_company),
+):
+    document = owned_document(document_id, db, company)
+    if payload.file_name is not None:
+        name = payload.file_name.strip()
+        if not name:
+            raise HTTPException(422, "Enter a document name.")
+        document.file_name = name
+    if payload.external_url is not None:
+        if document.file_path:
+            raise HTTPException(422, "Only external links can change URL.")
+        document.external_url = external_link(payload.external_url)
+    if payload.file_type is not None and payload.file_type != document.file_type:
+        if document.file_path or payload.file_type not in {"link", "video"}:
+            raise HTTPException(422, "Only external links can change between link and video.")
+        document.file_type = payload.file_type
+    db.commit()
+    return document
+
+
+@router.get("/products/{product_id}/documents", response_model=list[DocumentOut])
+def list_documents(product_id: int, db: Session = Depends(get_db)):
+    require_product(product_id, db)
+    return db.query(models.Document).filter_by(product_id=product_id).order_by(models.Document.id).all()
+
+
+@router.get("/uploads/{filename}", include_in_schema=False)
+def download_document(filename: str, db: Session = Depends(get_db)):
+    relative_path = f"uploads/{filename}"
+    document = db.query(models.Document).filter_by(file_path=relative_path).first()
+    path = uploaded_path(relative_path)
+    if not document or not path or not path.is_file():
+        raise HTTPException(404, "File not found.")
+    media_type = MEDIA_TYPES.get(path.suffix.lower(), ("", "application/octet-stream"))[1]
+    return FileResponse(
+        path, media_type=media_type, filename=document.file_name,
+        content_disposition_type="inline" if media_type != "application/octet-stream" else "attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
     )
-    return documents

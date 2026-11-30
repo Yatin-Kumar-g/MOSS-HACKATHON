@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import api from '../api/axios';
+import api, { errorMessage } from '../api/axios';
 
 export default function Login() {
   const [form, setForm] = useState({ email: '', password: '' });
@@ -23,7 +23,7 @@ export default function Login() {
       window.dispatchEvent(new Event('auth-change'));
       navigate('/');
     } catch (err) {
-      setError(err.response?.data?.detail || 'Login failed. Please check your credentials.');
+      setError(errorMessage(err, 'Login failed. Please check your credentials.'));
     } finally {
       setLoading(false);
     }

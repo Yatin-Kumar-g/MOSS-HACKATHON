@@ -1,71 +1,32 @@
-import os
+from functools import lru_cache
 from pathlib import Path
-from typing import List
+from threading import Lock
 
-try:
-    import fitz  # PyMuPDF
-except ImportError:
-    fitz = None
+import pymupdf as fitz
+
+MAX_SEARCHABLE_PAGES = 200
+PDF_LOCK = Lock()
 
 
-def parse_pdf(file_path: str, product_id: int) -> List[dict]:
-    """
-    Parse a PDF file and return a list of text chunks with metadata.
+def validate_pdf(path: Path) -> None:
+    with PDF_LOCK, fitz.open(path) as pdf:
+        if not pdf.is_pdf or pdf.needs_pass or not pdf.page_count:
+            raise ValueError("Unreadable PDF.")
 
-    Each chunk is a dict:
-        {
-            "text": <str>,
-            "metadata": {
-                "product_id": <str>,
-                "page_number": <str>,
-                "source_file": <str>,
-            }
-        }
 
-    Text is chunked into pieces of ~500 characters with a 50-character overlap
-    so that context at chunk boundaries is preserved.
-    """
-    if fitz is None:
-        print("[ERROR] PyMuPDF (fitz) is not installed. Cannot parse PDF.")
-        return []
-
-    chunks: List[dict] = []
-    source_file = Path(file_path).name
-    chunk_size = 500
-    overlap = 50
-
-    try:
-        doc = fitz.open(file_path)
-        for page_num, page in enumerate(doc):
-            try:
-                text = page.get_text("text")
-            except Exception as page_exc:
-                print(f"[WARN] Could not extract text from page {page_num + 1}: {page_exc}")
-                continue
-
-            if not text.strip():
-                continue
-
-            # Sliding window chunking
-            start = 0
-            while start < len(text):
-                end = start + chunk_size
-                chunk_text = text[start:end].strip()
-                if chunk_text:
-                    chunks.append(
-                        {
-                            "text": chunk_text,
-                            "metadata": {
-                                "product_id": str(product_id),
-                                "page_number": str(page_num + 1),
-                                "source_file": source_file,
-                            },
-                        }
-                    )
-                start = end - overlap  # move back by overlap amount
-
-        doc.close()
-    except Exception as exc:
-        print(f"[ERROR] Failed to parse PDF '{file_path}': {exc}")
-
-    return chunks
+@lru_cache(maxsize=32)
+def parse_pdf(path: Path, modified_at: int, size: int) -> tuple[tuple[int, str], ...]:
+    """Extract bounded, page-numbered excerpts from a locally stored manual."""
+    excerpts = []
+    with PDF_LOCK, fitz.open(path) as pdf:
+        if not pdf.is_pdf or pdf.needs_pass:
+            return ()
+        for index in range(min(pdf.page_count, MAX_SEARCHABLE_PAGES)):
+            paragraphs = pdf[index].get_text("blocks")
+            for block in paragraphs[:100]:
+                if block[6] != 0:
+                    continue
+                words = block[4][:12_000].split()
+                for start in range(0, len(words), 80):
+                    excerpts.append((index + 1, " ".join(words[start:start + 100])))
+    return tuple(excerpts)

@@ -1,12 +1,17 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Navbar from '../components/Navbar';
-import api from '../api/axios';
+import api, { errorMessage } from '../api/axios';
 
-const CATEGORIES = ['Electronics', 'Vehicles', 'Appliances', 'Industrial', 'Other'];
+const CATEGORIES = ['Electronics', 'Vehicles', 'Appliances', 'Industrial', 'Audio', 'Other'];
 
 export default function AddProduct() {
+  const { productId } = useParams();
+  return <ProductForm key={productId || 'new'} productId={productId} />;
+}
+
+function ProductForm({ productId }) {
   const [form, setForm] = useState({
     name: '',
     category: 'Electronics',
@@ -15,31 +20,47 @@ export default function AddProduct() {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [ready, setReady] = useState(!productId);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!productId) return;
+    const controller = new AbortController();
+    api.get('/products/company/mine', { signal: controller.signal }).then(({ data }) => {
+      const product = data.find(item => String(item.id) === productId);
+      if (!product) {
+        setError('This product is unavailable in your company portal.');
+        return;
+      }
+      setForm({
+        name: product.name, category: product.category,
+        description: product.description || '', image_url: product.image_url || '',
+      });
+      setReady(true);
+    }).catch(err => {
+      if (!controller.signal.aborted) setError(errorMessage(err, 'Could not load the product.'));
+    });
+    return () => controller.abort();
+  }, [productId]);
 
   const handleChange = (e) => setForm(prev => ({ ...prev, [e.target.name]: e.target.value }));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    setSuccess('');
     if (!form.name.trim()) { setError('Product name is required.'); return; }
     setLoading(true);
     try {
-      const payload = { ...form };
-      if (!payload.image_url) delete payload.image_url;
-      if (!payload.description) delete payload.description;
-      const res = await api.post('/products/', payload);
-      setSuccess(`"${res.data.name}" was added successfully!`);
-      setTimeout(() => navigate('/'), 1500);
+      if (productId) await api.put(`/products/${productId}`, form);
+      else await api.post('/products/', form);
+      navigate('/');
     } catch (err) {
       if (err.response?.status === 401) {
         localStorage.removeItem('company_token');
         localStorage.removeItem('company_info');
         navigate('/login');
       } else {
-        setError(err.response?.data?.detail || 'Failed to create product. Please try again.');
+        setError(errorMessage(err, 'Could not save the product. Please try again.'));
       }
     } finally {
       setLoading(false);
@@ -47,9 +68,9 @@ export default function AddProduct() {
   };
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', background: '#0a0a14' }}>
+    <div className="portal-layout" style={{ display: 'flex', minHeight: '100vh', background: '#0a0a14' }}>
       <Sidebar />
-      <div style={{ flex: 1, marginLeft: '260px', display: 'flex', flexDirection: 'column' }}>
+      <div className="portal-content" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <Navbar />
         <main style={{ flex: 1, padding: '2rem', display: 'flex', justifyContent: 'center', alignItems: 'flex-start' }}>
           <div style={{
@@ -61,10 +82,10 @@ export default function AddProduct() {
           }}>
             <div style={{ marginBottom: '1.75rem' }}>
               <h2 style={{ color: '#e2e8f0', fontSize: '1.25rem', fontWeight: 800, marginBottom: '0.3rem' }}>
-                Add New Product
+                {productId ? 'Edit Product' : 'Add New Product'}
               </h2>
               <p style={{ color: '#64748b', fontSize: '0.85rem' }}>
-                Fill in the details below. You can upload support materials after creation.
+                Set the information customers see in the product catalog.
               </p>
             </div>
 
@@ -78,21 +99,10 @@ export default function AddProduct() {
               </div>
             )}
 
-            {success && (
-              <div style={{
-                background: 'rgba(52,211,153,0.1)', border: '1px solid rgba(52,211,153,0.25)',
-                borderRadius: '10px', padding: '0.75rem 1rem',
-                color: '#34d399', fontSize: '0.875rem', marginBottom: '1.25rem',
-                display: 'flex', alignItems: 'center', gap: '0.5rem',
-              }}>
-                ✅ {success}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+            {ready && <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               {/* Product Name */}
               <div>
-                <label style={labelStyle}>PRODUCT NAME *</label>
+                <label style={labelStyle} htmlFor="product-name">PRODUCT NAME *</label>
                 <input
                   id="product-name"
                   type="text"
@@ -109,7 +119,7 @@ export default function AddProduct() {
 
               {/* Category */}
               <div>
-                <label style={labelStyle}>CATEGORY *</label>
+                <label style={labelStyle} htmlFor="product-category">CATEGORY *</label>
                 <select
                   id="product-category"
                   name="category"
@@ -119,7 +129,7 @@ export default function AddProduct() {
                   onFocus={e => e.target.style.borderColor = 'rgba(167,139,250,0.6)'}
                   onBlur={e => e.target.style.borderColor = 'rgba(167,139,250,0.2)'}
                 >
-                  {CATEGORIES.map(cat => (
+                  {[...new Set([...CATEGORIES, form.category])].map(cat => (
                     <option key={cat} value={cat} style={{ background: '#1a1a2e' }}>{cat}</option>
                   ))}
                 </select>
@@ -127,7 +137,7 @@ export default function AddProduct() {
 
               {/* Description */}
               <div>
-                <label style={labelStyle}>DESCRIPTION</label>
+                <label style={labelStyle} htmlFor="product-description">DESCRIPTION</label>
                 <textarea
                   id="product-description"
                   name="description"
@@ -143,7 +153,7 @@ export default function AddProduct() {
 
               {/* Image URL */}
               <div>
-                <label style={labelStyle}>PRODUCT IMAGE URL (optional)</label>
+                <label style={labelStyle} htmlFor="product-image-url">PRODUCT IMAGE URL (optional)</label>
                 <input
                   id="product-image-url"
                   type="url"
@@ -210,10 +220,10 @@ export default function AddProduct() {
                       animation: 'spin 0.7s linear infinite',
                     }} />
                   )}
-                  {loading ? 'Creating…' : '+ Create Product'}
+                  {loading ? 'Saving…' : productId ? 'Save changes' : 'Create Product'}
                 </button>
               </div>
-            </form>
+            </form>}
           </div>
         </main>
       </div>

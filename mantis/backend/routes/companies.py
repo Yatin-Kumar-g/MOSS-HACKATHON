@@ -1,6 +1,7 @@
-from typing import Optional
+from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, StringConstraints
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -15,7 +16,7 @@ router = APIRouter(tags=["Company Auth"])
 # ---------------------------------------------------------------------------
 
 class CompanyRegisterRequest(BaseModel):
-    name: str
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     email: EmailStr
     password: str
 
@@ -46,7 +47,7 @@ class CompanyAuthResponse(BaseModel):
 @router.post("/auth/company/register", response_model=CompanyAuthResponse, status_code=status.HTTP_201_CREATED)
 def register_company(payload: CompanyRegisterRequest, db: Session = Depends(get_db)):
     """Register a new company account and return a JWT."""
-    existing = db.query(models.Company).filter(models.Company.email == payload.email).first()
+    existing = db.query(models.Company).filter(models.Company.email == payload.email.casefold()).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -55,11 +56,15 @@ def register_company(payload: CompanyRegisterRequest, db: Session = Depends(get_
 
     company = models.Company(
         name=payload.name,
-        email=payload.email,
+        email=payload.email.casefold(),
         password_hash=get_password_hash(payload.password),
     )
     db.add(company)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(400, "A company with this email already exists.") from None
     db.refresh(company)
 
     token = create_access_token({"company_id": company.id})
@@ -69,7 +74,7 @@ def register_company(payload: CompanyRegisterRequest, db: Session = Depends(get_
 @router.post("/auth/company/login", response_model=CompanyAuthResponse)
 def login_company(payload: CompanyLoginRequest, db: Session = Depends(get_db)):
     """Authenticate a company and return a JWT."""
-    company = db.query(models.Company).filter(models.Company.email == payload.email).first()
+    company = db.query(models.Company).filter(models.Company.email == payload.email.casefold()).first()
     if not company or not verify_password(payload.password, company.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

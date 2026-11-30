@@ -17,14 +17,11 @@ export default function Sidebar() {
   };
 
   return (
-    <aside style={{
-      width: '260px',
-      minHeight: '100vh',
+    <aside className="portal-sidebar" style={{
       background: 'rgba(255,255,255,0.03)',
       borderRight: '1px solid rgba(167,139,250,0.12)',
       display: 'flex',
       flexDirection: 'column',
-      position: 'fixed',
       top: 0,
       left: 0,
       bottom: 0,
@@ -51,7 +48,7 @@ export default function Sidebar() {
 
       {/* Company Badge */}
       {companyInfo.name && (
-        <div style={{
+        <div className="portal-badge" style={{
           margin: '1rem',
           padding: '0.9rem 1rem',
           background: 'linear-gradient(135deg, rgba(124,58,237,0.15), rgba(8,145,178,0.1))',

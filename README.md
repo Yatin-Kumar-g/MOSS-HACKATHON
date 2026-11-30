@@ -1,10 +1,5 @@
-# BrandAid 
-## Connecting Brands and Customers
+# BrandAid / Mantis
 
-This was an incomplete hackathon project that my team and I initiated while participating in our university's Programming Club hackathon. I have the source code and am currently working on making it functional.
+BrandAid began as a UIET Programming Club hackathon project to connect brands and customers. The Mantis app lets brands publish product manuals and troubleshooting guides, and lets customers find help through a searchable catalog and support chat.
 
-## What This System Does
-
-It works like a technician who helps customers repair minor problems on their own. This technician is trained using user modules provided by companies.
-
-Initially, I plan to complete it for one brand, but later I will add a multi-brand functionality.
+[Run the app locally and try the demo](mantis/README.md).

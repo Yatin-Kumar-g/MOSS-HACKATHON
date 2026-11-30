@@ -19,6 +19,7 @@ function App() {
         <Route path="/register" element={<CompanyRegister />} />
         <Route path="/" element={<RequireAuth><Dashboard /></RequireAuth>} />
         <Route path="/add-product" element={<RequireAuth><AddProduct /></RequireAuth>} />
+        <Route path="/edit-product/:productId" element={<RequireAuth><AddProduct /></RequireAuth>} />
         <Route path="/upload/:productId" element={<RequireAuth><UploadMaterials /></RequireAuth>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

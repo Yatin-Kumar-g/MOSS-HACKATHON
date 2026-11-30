@@ -1,8 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Sidebar from '../components/Sidebar';
 import Navbar from '../components/Navbar';
-import api from '../api/axios';
+import api, { documentUrl, errorMessage } from '../api/axios';
+import DiagnosticTrees from '../components/DiagnosticTrees';
 
 const LINK_TYPES = [
   { value: 'link', label: 'Website / Documentation' },
@@ -38,13 +39,19 @@ export default function UploadMaterials() {
   const [linkMsg, setLinkMsg] = useState('');
   const [linkMsgType, setLinkMsgType] = useState('');
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const [prodRes, docsRes] = await Promise.all([
-        api.get(`/products/${productId}`),
+        api.get('/products/company/mine'),
         api.get(`/products/${productId}/documents`),
       ]);
-      setProduct(prodRes.data);
+      const owned = prodRes.data.find(item => String(item.id) === productId);
+      if (!owned) {
+        setError('This product is unavailable in your company portal.');
+        return;
+      }
+      setError('');
+      setProduct(owned);
       setDocuments(docsRes.data);
     } catch (err) {
       if (err.response?.status === 401) {
@@ -56,9 +63,9 @@ export default function UploadMaterials() {
     } finally {
       setLoadingPage(false);
     }
-  };
+  }, [navigate, productId]);
 
-  useEffect(() => { fetchData(); }, [productId]);
+  useEffect(() => { fetchData(); }, [fetchData]);
 
   const handleFileUpload = async (e) => {
     e.preventDefault();
@@ -68,16 +75,14 @@ export default function UploadMaterials() {
     try {
       const formData = new FormData();
       files.forEach(f => formData.append('files', f));
-      await api.post(`/products/${productId}/upload`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      await api.post(`/products/${productId}/upload`, formData);
       setFileMsg(`Uploaded ${files.length} file(s) successfully!`);
       setFileMsgType('success');
       setFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = '';
       await fetchData();
     } catch (err) {
-      setFileMsg(err.response?.data?.detail || 'Upload failed. Please try again.');
+      setFileMsg(errorMessage(err, 'Upload failed. Please try again.'));
       setFileMsgType('error');
     } finally {
       setUploadingFile(false);
@@ -97,15 +102,13 @@ export default function UploadMaterials() {
         formData.append('link_types', l.type || 'link');
         formData.append('link_texts', l.text ? l.text.trim() : '');
       });
-      await api.post(`/products/${productId}/upload`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      await api.post(`/products/${productId}/upload`, formData);
       setLinkMsg('Link(s) added successfully!');
       setLinkMsgType('success');
       setLinks([{ url: '', type: 'link', text: '' }]);
       await fetchData();
     } catch (err) {
-      setLinkMsg(err.response?.data?.detail || 'Failed to add link.');
+      setLinkMsg(errorMessage(err, 'Failed to add link.'));
       setLinkMsgType('error');
     } finally {
       setUploadingLink(false);
@@ -114,9 +117,9 @@ export default function UploadMaterials() {
 
   if (loadingPage) {
     return (
-      <div style={{ display: 'flex', minHeight: '100vh', background: '#0a0a14' }}>
+      <div className="portal-layout" style={{ display: 'flex', minHeight: '100vh', background: '#0a0a14' }}>
         <Sidebar />
-        <div style={{ flex: 1, marginLeft: '260px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div className="portal-content" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <div style={{
             width: '44px', height: '44px', borderRadius: '50%',
             border: '3px solid rgba(167,139,250,0.15)',
@@ -128,12 +131,23 @@ export default function UploadMaterials() {
     );
   }
 
+  if (!product) {
+    return (
+      <main className="p-8 text-slate-200">
+        <p role="alert">{error}</p>
+        <button className="mt-3 text-violet-300" onClick={() => navigate('/')}>Back to dashboard</button>
+      </main>
+    );
+  }
+
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', background: '#0a0a14' }}>
+    <div className="portal-layout" style={{ display: 'flex', minHeight: '100vh', background: '#0a0a14' }}>
       <Sidebar />
-      <div style={{ flex: 1, marginLeft: '260px', display: 'flex', flexDirection: 'column' }}>
+      <div className="portal-content" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <Navbar />
         <main style={{ flex: 1, padding: '2rem', maxWidth: '900px' }}>
+
+          {error && <p className="mb-4 text-sm text-red-300" role="alert">{error}</p>}
 
           {/* Product Info */}
           {product && (
@@ -177,12 +191,12 @@ export default function UploadMaterials() {
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '2rem' }}>
+          <div className="mb-8 grid gap-6 lg:grid-cols-2">
             {/* File Upload Card */}
             <div style={cardStyle}>
               <h3 style={cardTitleStyle}>📁 Upload File</h3>
               <p style={{ color: '#64748b', fontSize: '0.8rem', marginBottom: '1.25rem' }}>
-                Upload PDF manuals or product images. PDFs are automatically indexed for AI search.
+                Upload manuals, images, or videos. Customers can search text-based PDFs in chat.
               </p>
 
               {fileMsg && (
@@ -229,7 +243,7 @@ export default function UploadMaterials() {
                           Drop files here or <span style={{ color: '#a78bfa', fontWeight: 600 }}>browse</span>
                         </div>
                         <div style={{ color: '#475569', fontSize: '0.75rem', marginTop: '0.3rem' }}>
-                          PDF, JPG, PNG, WEBP
+                          PDF, image or video · up to 25 MB per file
                         </div>
                       </div>
                     )}
@@ -238,7 +252,7 @@ export default function UploadMaterials() {
                     id="file-input"
                     ref={fileInputRef}
                     type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,.gif,.webp"
+                    accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.mp4,.mov,.webm"
                     multiple
                     onChange={e => setFiles(prev => [...prev, ...Array.from(e.target.files || [])])}
                     style={{ display: 'none' }}
@@ -337,9 +351,7 @@ export default function UploadMaterials() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                 {documents.map(doc => {
                   const meta = FILE_TYPE_META[doc.file_type] || FILE_TYPE_META.link;
-                  const href = doc.external_url
-                    ? doc.external_url
-                    : `http://localhost:8000/${doc.file_path}`;
+                  const href = documentUrl(doc);
                   return (
                     <div key={doc.id} style={{
                       display: 'flex', alignItems: 'center', gap: '0.75rem',
@@ -379,7 +391,7 @@ export default function UploadMaterials() {
                               await api.delete(`/documents/${doc.id}`);
                               await fetchData();
                             } catch (err) {
-                              alert(err.response?.data?.detail || 'Failed to delete document');
+                              setError(errorMessage(err, 'Could not delete the document.'));
                             }
                           }}
                           style={{ padding: '0.35rem 0.6rem', borderRadius: '6px', background: 'rgba(248,113,113,0.06)', border: '1px solid rgba(248,113,113,0.12)', color: '#f87171' }}
@@ -393,6 +405,7 @@ export default function UploadMaterials() {
               </div>
             )}
           </div>
+          <DiagnosticTrees key={productId} productId={productId} />
         </main>
       </div>
     </div>
@@ -420,11 +433,6 @@ const cardTitleStyle = {
 const msgStyle = {
   borderRadius: '8px', padding: '0.65rem 0.9rem',
   fontSize: '0.8rem', marginBottom: '1rem',
-};
-
-const labelStyle = {
-  color: '#94a3b8', fontSize: '0.78rem', fontWeight: 600,
-  letterSpacing: '0.06em', display: 'block', marginBottom: '0.5rem',
 };
 
 const inputStyle = {

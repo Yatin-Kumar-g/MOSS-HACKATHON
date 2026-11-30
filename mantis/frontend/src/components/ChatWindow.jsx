@@ -1,289 +1,129 @@
-import { useState, useEffect, useRef } from 'react';
-import api from '../api/axios';
-
-const SendIcon = () => (
-  <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-  </svg>
-);
-
-const BotAvatar = () => (
-  <div style={{
-    width: '32px', height: '32px', borderRadius: '50%', flexShrink: 0,
-    background: 'linear-gradient(135deg, #7c3aed, #0891b2)',
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    fontSize: '14px',
-  }}>
-    🦗
-  </div>
-);
-
-const TypingIndicator = () => (
-  <div style={{ display: 'flex', gap: '4px', alignItems: 'center', padding: '6px 2px' }}>
-    {[0, 1, 2].map(i => (
-      <div key={i} style={{
-        width: '7px', height: '7px', borderRadius: '50%',
-        background: '#a78bfa',
-        animation: `bounce 1.2s ease-in-out ${i * 0.2}s infinite`,
-      }} />
-    ))}
-  </div>
-);
+import { useEffect, useRef, useState } from 'react';
+import api, { documentUrl, errorMessage } from '../api/axios';
 
 export default function ChatWindow({ productId }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [sessionId, setSessionId] = useState(null);
-  const [started, setStarted] = useState(false);
-  const messagesEndRef = useRef(null);
+  const [session, setSession] = useState(null);
+  const [symptoms, setSymptoms] = useState([]);
+  const [error, setError] = useState('');
   const inputRef = useRef(null);
+  const transcriptRef = useRef(null);
+  const latest = messages.at(-1);
+  const choices = messages.length ? latest?.options || [] : symptoms;
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const controller = new AbortController();
+    api.get(`/chat/${productId}/symptoms`, { signal: controller.signal })
+      .then(({ data }) => setSymptoms(data))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [productId]);
+
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    transcript?.scrollTo({ top: transcript.scrollHeight, behavior: 'smooth' });
   }, [messages, loading]);
 
-  const sendMessage = async (e) => {
-    e?.preventDefault();
-    const text = input.trim();
+  async function send(message) {
+    const text = message.trim();
     if (!text || loading) return;
-
     setInput('');
-    setStarted(true);
-    const newUserMsg = { role: 'user', content: text };
-    setMessages(prev => [...prev, newUserMsg]);
+    setError('');
     setLoading(true);
+    setMessages(current => [...current, { role: 'user', content: text }]);
 
     try {
-      const res = await api.post(`/chat/${productId}`, {
+      const { data } = await api.post(`/chat/${productId}`, {
         message: text,
-        session_id: sessionId || null,
+        session_id: session?.id,
+        session_token: session?.token,
       });
-      setSessionId(res.data.session_id);
-      setMessages(prev => [...prev, { role: 'assistant', content: res.data.response }]);
-    } catch (err) {
-      setMessages(prev => [...prev, {
+      setSession({ id: data.session_id, token: data.session_token });
+      setMessages(current => [...current, {
         role: 'assistant',
-        content: '⚠️ Sorry, I couldn\'t reach the AI assistant right now. Please make sure the backend is running.',
+        content: data.response,
+        options: data.options,
+        sources: data.sources,
+        media: data.media_url,
       }]);
+    } catch (err) {
+      setMessages(current => current.slice(0, -1));
+      setInput(text);
+      setError(errorMessage(err, 'The assistant is unavailable. Try sending your message again.'));
     } finally {
       setLoading(false);
-      setTimeout(() => inputRef.current?.focus(), 100);
     }
-  };
+  }
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage();
-    }
-  };
-
-  const formatContent = (text) => {
-    return text.split('\n').map((line, i) => (
-      <span key={i}>{line}{i < text.split('\n').length - 1 && <br />}</span>
-    ));
-  };
+  function reset() {
+    setMessages([]);
+    setInput('');
+    setError('');
+    setSession(null);
+    inputRef.current?.focus();
+  }
 
   return (
-    <div style={{
-      background: 'rgba(255,255,255,0.03)',
-      border: '1px solid rgba(167,139,250,0.15)',
-      borderRadius: '20px',
-      overflow: 'hidden',
-      display: 'flex',
-      flexDirection: 'column',
-      height: '560px',
-    }}>
-      {/* Header */}
-      <div style={{
-        background: 'linear-gradient(135deg, rgba(124,58,237,0.2), rgba(8,145,178,0.15))',
-        borderBottom: '1px solid rgba(167,139,250,0.15)',
-        padding: '1rem 1.25rem',
-        display: 'flex', alignItems: 'center', gap: '0.75rem',
-      }}>
-        <BotAvatar />
+    <section className="flex h-[560px] min-w-0 flex-col overflow-hidden rounded-2xl border border-violet-300/20 bg-white/[.03]" aria-labelledby="chat-title">
+      <header className="flex items-center justify-between gap-3 border-b border-violet-300/20 bg-violet-500/10 px-4 py-3">
         <div>
-          <div style={{ color: '#e2e8f0', fontWeight: 700, fontSize: '0.95rem' }}>Mantis AI Technician</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <div style={{
-              width: '7px', height: '7px', borderRadius: '50%',
-              background: '#34d399',
-              boxShadow: '0 0 6px #34d399',
-            }} />
-            <span style={{ color: '#64748b', fontSize: '0.75rem' }}>Online · Expert Diagnostics</span>
-          </div>
+          <h2 id="chat-title" className="font-bold text-slate-100">Mantis Support</h2>
+          <p className="text-xs text-slate-400">Guided troubleshooting and manual search</p>
         </div>
-        {sessionId && (
-          <span style={{
-            marginLeft: 'auto', color: '#64748b', fontSize: '0.7rem',
-            background: 'rgba(255,255,255,0.05)', padding: '0.2rem 0.6rem',
-            borderRadius: '999px', border: '1px solid rgba(255,255,255,0.06)',
-          }}>
-            Session #{sessionId}
-          </span>
+        {messages.length > 0 && (
+          <button type="button" className="rounded-lg border border-violet-300/30 px-3 py-1.5 text-xs text-violet-200 disabled:opacity-50" disabled={loading} onClick={reset}>
+            New chat
+          </button>
         )}
-      </div>
-
-      {/* Messages */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        {/* Welcome message */}
-        {!started && (
-          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
-            <BotAvatar />
-            <div style={{
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid rgba(167,139,250,0.15)',
-              borderRadius: '4px 16px 16px 16px',
-              padding: '0.85rem 1rem',
-              maxWidth: '80%',
-            }}>
-              <p style={{ color: '#e2e8f0', fontSize: '0.9rem', lineHeight: 1.7, margin: 0 }}>
-                👋 Hello! I'm your Mantis AI support technician for this product.
-              </p>
-              <p style={{ color: '#94a3b8', fontSize: '0.85rem', lineHeight: 1.7, marginTop: '0.5rem', marginBottom: 0 }}>
-                Describe your issue and I'll ask a few targeted questions to diagnose it precisely — referencing the exact page in the manual.
-              </p>
-            </div>
-          </div>
+      </header>
+      <div ref={transcriptRef} role="log" aria-label="Support conversation" className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
+        {!messages.length && (
+          <p className="max-w-[90%] self-start rounded-xl bg-white/[.06] p-3 text-sm leading-relaxed text-slate-200">
+            Describe what’s happening with your product or pick a guided walkthrough below.
+          </p>
         )}
-
-        {messages.map((msg, idx) => (
-          <div
-            key={idx}
-            style={{
-              display: 'flex',
-              flexDirection: msg.role === 'user' ? 'row-reverse' : 'row',
-              gap: '0.75rem',
-              alignItems: 'flex-start',
-            }}
-          >
-            {msg.role === 'assistant' && <BotAvatar />}
-            {msg.role === 'user' && (
-              <div style={{
-                width: '32px', height: '32px', borderRadius: '50%', flexShrink: 0,
-                background: 'rgba(167,139,250,0.2)',
-                border: '1px solid rgba(167,139,250,0.3)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: '14px', color: '#a78bfa',
-              }}>
-                👤
-              </div>
+        {messages.map((message, index) => (
+          <div key={index} className={`max-w-[92%] break-words rounded-xl p-3 text-sm leading-relaxed ${message.role === 'user' ? 'self-end bg-violet-700 text-white' : 'self-start bg-white/[.06] text-slate-200'}`}>
+            <p className="whitespace-pre-wrap">{message.content}</p>
+            {message.sources?.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {message.sources.map(source => (
+                  <li key={`${source.file_path}-${source.page}`}>
+                    <a className="text-violet-300 underline" href={documentUrl(source, source.page)} target="_blank" rel="noopener noreferrer">
+                      {source.name} · page {source.page}
+                    </a>
+                  </li>
+                ))}
+              </ul>
             )}
-            <div style={{
-              background: msg.role === 'user'
-                ? 'linear-gradient(135deg, #7c3aed, #4f46e5)'
-                : 'rgba(255,255,255,0.06)',
-              border: msg.role === 'user'
-                ? 'none'
-                : '1px solid rgba(167,139,250,0.12)',
-              borderRadius: msg.role === 'user'
-                ? '16px 4px 16px 16px'
-                : '4px 16px 16px 16px',
-              padding: '0.85rem 1rem',
-              maxWidth: '78%',
-              boxShadow: msg.role === 'user'
-                ? '0 4px 20px rgba(124,58,237,0.3)'
-                : 'none',
-            }}>
-              <p style={{
-                color: '#e2e8f0',
-                fontSize: '0.9rem',
-                lineHeight: 1.7,
-                margin: 0,
-                whiteSpace: 'pre-wrap',
-              }}>
-                {formatContent(msg.content)}
-              </p>
-            </div>
+            {message.media && (
+              <a className="mt-2 block text-violet-300 underline" href={documentUrl({ external_url: message.media })} target="_blank" rel="noopener noreferrer">Open support media</a>
+            )}
           </div>
         ))}
-
-        {/* Typing indicator */}
-        {loading && (
-          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
-            <BotAvatar />
-            <div style={{
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid rgba(167,139,250,0.12)',
-              borderRadius: '4px 16px 16px 16px',
-              padding: '0.85rem 1rem',
-            }}>
-              <TypingIndicator />
-            </div>
+        {loading && <p className="text-sm text-slate-400">Checking support materials…</p>}
+      </div>
+      <div className="space-y-2 border-t border-violet-300/20 p-3">
+        {!loading && choices.length > 0 && (
+          <div className="flex max-h-28 flex-wrap gap-2 overflow-y-auto" aria-label="Suggested replies">
+            {choices.map(choice => (
+              <button key={choice} type="button" className="rounded-lg border border-violet-300/30 px-3 py-1.5 text-sm text-violet-200 hover:bg-violet-400/20" onClick={() => send(choice)}>
+                {choice}
+              </button>
+            ))}
           </div>
         )}
-
-        <div ref={messagesEndRef} />
-      </div>
-
-      {/* Input */}
-      <div style={{
-        borderTop: '1px solid rgba(167,139,250,0.12)',
-        padding: '1rem 1.25rem',
-        background: 'rgba(255,255,255,0.02)',
-      }}>
-        <form onSubmit={sendMessage} style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end' }}>
-          <textarea
-            id="chat-input"
-            ref={inputRef}
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Describe your issue… (Enter to send)"
-            rows={1}
-            disabled={loading}
-            style={{
-              flex: 1,
-              background: 'rgba(255,255,255,0.05)',
-              border: '1px solid rgba(167,139,250,0.2)',
-              borderRadius: '12px',
-              padding: '0.75rem 1rem',
-              color: '#e2e8f0',
-              fontSize: '0.9rem',
-              fontFamily: 'Inter, sans-serif',
-              resize: 'none',
-              outline: 'none',
-              transition: 'border-color 0.2s',
-              minHeight: '44px',
-              maxHeight: '120px',
-              lineHeight: 1.5,
-            }}
-            onFocus={e => e.target.style.borderColor = 'rgba(167,139,250,0.5)'}
-            onBlur={e => e.target.style.borderColor = 'rgba(167,139,250,0.2)'}
-          />
-          <button
-            id="chat-send-btn"
-            type="submit"
-            disabled={loading || !input.trim()}
-            style={{
-              width: '44px', height: '44px',
-              borderRadius: '12px',
-              background: (loading || !input.trim())
-                ? 'rgba(124,58,237,0.2)'
-                : 'linear-gradient(135deg, #7c3aed, #0891b2)',
-              border: 'none',
-              cursor: (loading || !input.trim()) ? 'not-allowed' : 'pointer',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              color: (loading || !input.trim()) ? '#64748b' : 'white',
-              transition: 'all 0.2s',
-              flexShrink: 0,
-            }}
-          >
-            <SendIcon />
+        {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
+        <form className="flex gap-2" onSubmit={event => { event.preventDefault(); send(input); }}>
+          <input ref={inputRef} id="chat-input" aria-label="Describe your issue" className="min-w-0 flex-1 rounded-lg border border-violet-300/20 bg-white/[.04] px-3 py-2 text-sm text-white"
+            value={input} onChange={event => setInput(event.target.value)} maxLength={2000} placeholder="Describe your issue…" disabled={loading} />
+          <button type="submit" className="rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={loading || !input.trim()}>
+            Send
           </button>
         </form>
-        <p style={{ color: '#475569', fontSize: '0.72rem', marginTop: '0.6rem', textAlign: 'center' }}>
-          The AI may ask follow-up questions before diagnosing — this ensures accuracy.
-        </p>
       </div>
-
-      <style>{`
-        @keyframes bounce {
-          0%, 60%, 100% { transform: translateY(0); }
-          30% { transform: translateY(-8px); }
-        }
-      `}</style>
-    </div>
+    </section>
   );
 }
